@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lazer tag AR</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#101a3a;color:#fff;font-family:system-ui,sans-serif;text-align:center}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#hud,#menu{position:fixed;left:0;right:0}
+#hud{top:10px;font-size:24px;font-weight:bold;text-shadow:0 0 6px #000}
+#aim{position:fixed;left:50%;top:50%;width:60px;height:60px;margin:-33px;border:3px solid #fff;border-radius:50%}
+#fire{position:fixed;bottom:30px;left:50%;transform:translateX(-50%);width:110px;height:110px;border-radius:50%;border:5px solid #fff;background:#ff2d55;color:#fff;font-size:20px;font-weight:bold}
+#menu{top:0;bottom:0;background:#101a3a;padding-top:2vh;overflow:auto}
+button{touch-action:manipulation}
+#menu button{display:block;margin:14px auto;padding:16px;width:80%;font-size:18px;border:0;border-radius:12px;font-weight:bold}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<video id="v" autoplay playsinline muted></video>
+<div id="aim"></div>
+<div id="hud"></div>
+<button id="fire">OTISH</button>
+<div id="menu">
+  <h1>Lazer tag</h1>
+  <button id="cam" style="background:#ffd23f">📷 Kameraga ruxsat berish</button>
+  <p><button id="host">Xona ochish</button></p>
+  <input id="code" inputmode="numeric" placeholder="Xona kodi" style="font-size:20px;width:60%;padding:10px">
+  <button id="join">Ulanish</button>
+  <p id="net">Avval ulaning, keyin rang tanlang.</p>
+  <p>Raqibingiz qaysi rangli belgi taqqan?</p>
+  <button style="background:#ff4d4d" data-c="red">Qizil</button>
+  <button style="background:#4dff7a" data-c="green">Yashil</button>
+  <button style="background:#4da6ff" data-c="blue">Ko‘k</button>
+  <p id="err" style="color:#ffd23f;font-weight:bold"></p>
+</div>
+<canvas id="c" width="20" height="20" hidden></canvas>
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('c').getContext('2d', {willReadFrequently:true});
+let conn, taken = 0, color, hits = 0, ammo = 8, loading = false, audio;
+
+function hud(t){ $('hud').textContent = t || `Siz: ${hits}  Raqib: ${taken}  O‘q: ${ammo}`; }
+function beep(f){
+  const o = audio.createOscillator(); o.connect(audio.destination);
+  o.frequency.value = f; o.start(); o.stop(audio.currentTime + .12);
+}
+function match(r,g,b){
+  if(color==='red') return r>110 && r>g*1.7 && r>b*1.5;
+  if(color==='green') return g>90 && g>r*1.3 && g>b*1.15;
+  return b>100 && b>r*1.6 && b>g*1.15;
+}
+function link(c){
+  conn = c;
+  c.on('open', ()=>$('net').textContent = 'Ulandi! Endi rang tanlang.');
+  c.on('data', m=>{
+    if(m!=='hit' || taken>=10 || hits>=10) return;
+    taken++; navigator.vibrate?.(400); hud();
+    if(taken>=10) hud('Raqib yutdi!');
+  });
+  c.on('close', ()=>$('net').textContent = 'Aloqa uzildi.');
+}
+function peer(id){
+  const p = new Peer(id);
+  p.on('error', ()=>$('net').textContent = 'Ulanmadi. Kodni tekshirib, sahifani yangilang.');
+  return p;
+}
+$('host').onclick = ()=>{
+  const code = Math.floor(1000 + Math.random()*9000);
+  const p = peer('lazer-tag-uz-' + code);
+  p.on('open', ()=>$('net').textContent = 'Xona kodi: ' + code + '. Do‘stingizni kuting.');
+  p.on('connection', link);
+};
+$('join').onclick = ()=>{
+  const p = peer();
+  $('net').textContent = 'Ulanmoqda...';
+  p.on('open', ()=>link(p.connect('lazer-tag-uz-' + $('code').value.trim())));
+};
+async function camera(){
+  if($('v').srcObject) return true;
+  $('err').textContent = 'Kamera so‘ralmoqda... Chiqqan oynada Ruxsat berish ni bosing.';
+  $('err').scrollIntoView();
+  try{
+    if(!navigator.mediaDevices) throw new Error('https kerak');
+    $('v').srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    $('cam').textContent = '✅ Kamera yoqildi'; $('err').textContent = '';
+    return true;
+  }catch(e){
+    $('err').textContent = e.name==='NotAllowedError'
+      ? 'Ruxsat berilmadi. Manzil yonidagi belgini bosib, Kamera: Ruxsat berish ni tanlang va sahifani yangilang.'
+      : 'Kamera ochilmadi. Havolani Chrome yoki Safari’da, https bilan oching.';
+    $('err').scrollIntoView();
+    return false;
+  }
+}
+$('cam').onclick = camera;
+document.querySelectorAll('#menu button[data-c]').forEach(btn=>btn.onclick = async ()=>{
+  audio = audio || new AudioContext();
+  if(await camera()){ color = btn.dataset.c; $('menu').hidden = true; hud(); }
+});
+$('fire').onclick = ()=>{
+  const v = $('v');
+  if(loading || !v.videoWidth || hits>=10 || taken>=10) return;
+  const size = Math.min(v.videoWidth, v.videoHeight)*.08;
+  ctx.drawImage(v, (v.videoWidth-size)/2, (v.videoHeight-size)/2, size, size, 0,0,20,20);
+  const d = ctx.getImageData(0,0,20,20).data;
+  let n = 0;
+  for(let i=0;i<d.length;i+=4) if(match(d[i],d[i+1],d[i+2])) n++;
+  ammo--;
+  const hit = n > 60;
+  if(hit){ hits++; navigator.vibrate?.(150); if(conn?.open) conn.send('hit'); }
+  beep(hit ? 900 : 200);
+  $('aim').style.borderColor = hit ? '#4dff7a' : '#ff2d55';
+  setTimeout(()=>$('aim').style.borderColor = '#fff', 200);
+  hud();
+  if(hits>=10) hud('Siz yutdingiz! 🏆');
+  else if(!ammo){
+    loading = true; hud('O‘qlanmoqda...');
+    setTimeout(()=>{ ammo = 8; loading = false; if(taken<10) hud(); }, 2000);
+  }
+};
+</script>
+</body>
+</html>

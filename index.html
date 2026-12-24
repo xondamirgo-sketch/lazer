@@ -14,6 +14,8 @@ video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #menu{top:0;bottom:0;background:#101a3a;padding-top:2vh;overflow:auto}
 button{touch-action:manipulation}
 #menu button{display:block;margin:14px auto;padding:16px;width:80%;font-size:18px;border:0;border-radius:12px;font-weight:bold}
+#flash{position:fixed;inset:0;background:red;opacity:0;pointer-events:none}
+#hud{white-space:pre-line}
 [hidden]{display:none}
 </style>
 </head>
@@ -23,6 +25,7 @@ button{touch-action:manipulation}
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
 <video id="v" autoplay playsinline muted></video>
 <div id="aim"></div>
+<div id="flash"></div>
 <div id="hud"></div>
 <button id="fire">OTISH</button>
 <div id="menu">
@@ -32,26 +35,37 @@ button{touch-action:manipulation}
   <input id="code" inputmode="numeric" placeholder="Xona kodi" style="font-size:20px;width:60%;padding:10px">
   <button id="join">Ulanish</button>
   <p id="net">Avval ulaning, keyin o‘yinni boshlang.</p>
+  <p>Har o‘qda ketadigan jon: <input id="dmg" type="number" min="1" max="100" value="15" style="width:70px;font-size:20px"></p>
   <button id="start" style="background:#ff2d55;color:#fff">O‘yinni boshlash</button>
   <p id="err" style="color:#ffd23f;font-weight:bold"></p>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-let conn, taken = 0, model, busy = false, hits = 0, ammo = 8, loading = false, audio;
+let isHost = false, conn, me = 100, foe = 100, model, busy = false, ammo = 8, loading = false, audio;
 
-function hud(t){ $('hud').textContent = t || `Siz: ${hits}  Raqib: ${taken}  O‘q: ${ammo}`; }
+function hud(t){ $('hud').textContent = t || `❤️ Siz: ${me}   Raqib: ${foe}\nO‘q: ${ammo}`; }
+const over = () => me<=0 || foe<=0;
+const damage = () => Math.min(100, Math.max(1, Math.round(+$('dmg').value) || 15));
 function beep(f){
   const o = audio.createOscillator(); o.connect(audio.destination);
   o.frequency.value = f; o.start(); o.stop(audio.currentTime + .12);
 }
 function link(c){
   conn = c;
-  c.on('open', ()=>$('net').textContent = 'Ulandi! Endi o‘yinni boshlang.');
-  c.on('data', m=>{
-    if(m!=='hit' || taken>=10 || hits>=10) return;
-    taken++; navigator.vibrate?.(400); hud();
-    if(taken>=10) hud('Raqib yutdi!');
+  c.on('open', ()=>{
+    $('net').textContent = 'Ulandi! Endi o‘yinni boshlang.';
+    if(isHost) c.send({set:damage()});
   });
+  c.on('data', m=>{
+    if(m.set) $('dmg').value = m.set;
+    if(!m.hit || over()) return;
+    me = Math.max(0, me - m.hit);
+    navigator.vibrate?.(400);
+    $('flash').style.opacity = .6;
+    setTimeout(()=>$('flash').style.opacity = 0, 300);
+    hud(me ? `💥 Sizga tegdi!\n❤️ Siz: ${me}   Raqib: ${foe}` : 'Raqib yutdi!');
+  });
+  $('dmg').onchange = ()=>{ if(c.open) c.send({set:damage()}); };
   c.on('close', ()=>$('net').textContent = 'Aloqa uzildi.');
 }
 function peer(id){
@@ -60,6 +74,7 @@ function peer(id){
   return p;
 }
 $('host').onclick = ()=>{
+  isHost = true;
   const code = Math.floor(1000 + Math.random()*9000);
   const p = peer('lazer-tag-uz-' + code);
   p.on('open', ()=>$('net').textContent = 'Xona kodi: ' + code + '. Do‘stingizni kuting.');
@@ -102,24 +117,28 @@ $('start').onclick = async ()=>{
 };
 $('fire').onclick = async ()=>{
   const v = $('v');
-  if(busy || loading || !v.videoWidth || hits>=10 || taken>=10) return;
+  if(busy || loading || !v.videoWidth || over()) return;
   busy = true;
   const found = await model.detect(v);
   busy = false;
-  if(taken>=10) return;
+  if(over()) return;
   const cx = v.videoWidth/2, cy = v.videoHeight/2;
   const hit = found.some(({class:name, score, bbox:[x,y,w,h]})=>
     name==='person' && score>.5 && cx>x && cx<x+w && cy>y && cy<y+h);
   ammo--;
-  if(hit){ hits++; navigator.vibrate?.(150); if(conn?.open) conn.send('hit'); }
+  if(hit){
+    foe = Math.max(0, foe - damage());
+    navigator.vibrate?.(150);
+    if(conn?.open) conn.send({hit:damage()});
+  }
   beep(hit ? 900 : 200);
   $('aim').style.borderColor = hit ? '#4dff7a' : '#ff2d55';
   setTimeout(()=>$('aim').style.borderColor = '#fff', 200);
   hud();
-  if(hits>=10) hud('Siz yutdingiz! 🏆');
+  if(!foe) hud('Siz yutdingiz! 🏆');
   else if(!ammo){
     loading = true; hud('O‘qlanmoqda...');
-    setTimeout(()=>{ ammo = 8; loading = false; if(taken<10) hud(); }, 2000);
+    setTimeout(()=>{ ammo = 8; loading = false; if(!over()) hud(); }, 2000);
   }
 };
 </script>
